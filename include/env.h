@@ -1,0 +1,37 @@
+#pragma once
+
+#include <boost/asio.hpp>
+#include <string>
+#include <vector>
+
+#include "utils/boost_alias.h"
+
+struct Enviroment {
+public:
+    static Enviroment& GetInstance() {
+        static Enviroment env_;
+        return env_;
+    }
+
+    void Setup();
+
+    /* Data Memebers */
+
+    std::vector<std::string> dnsSeeds_;
+
+    asio::io_context io_ctx_;
+
+    // const uint16_t SERVICE_PORT = 8333;
+    const uint16_t SERVICE_PORT = 48333;
+    const int SOCKET_OBUF_SIZE = 1500;
+
+    /* p2p message info */
+    const std::string USER_AGENT = "/bitcoin-learn:0.1/";
+    const static int64_t MAX_TIMESTAMP_DIFF = 90 * 60;
+    constexpr static int64_t PING_INTERVAL = 120;
+    constexpr static int64_t PING_TIMEOUT = 60;
+
+private:
+    Enviroment() = default;
+    ~Enviroment() = default;
+};
