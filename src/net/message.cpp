@@ -56,8 +56,8 @@ void Message::Rebuild(const Buffer::Buf& buf)
     Sha256::GetInstance().Hash(buf.data() + Header::SIZE,
         hdr_.payloadSize_, checksum_, 2);
 
-    LOGD(LOG_TAG) << "Rebuild " << hdr_.command_ << " msg: ";
-    LogHex(LOG_TAG, buf.data(), buf.size());
+    LOGD(LOG_TAG) << "Rebuild " << hdr_.command_ << " msg";
+    // LogHex(LOG_TAG, buf.data(), buf.size());
 }
 
 bool Message::Validate()
@@ -116,7 +116,7 @@ void Header::UnPack(const Buffer::Buf& buf)
     offset += ReadBuf(buf, offset, &checksum_, sizeof(checksum_));
     boost::endian::little_to_native_inplace(checksum_);
 
-    LOGD(LOG_TAG) << "Header::UnPack: " << ToString();
+    // LOGD(LOG_TAG) << "Header::UnPack: " << ToString();
 }
 
 std::string Header::ToString()
@@ -154,8 +154,8 @@ std::shared_ptr<Buffer::Buf> VersionMsg::Build(Connection& conn)
 
     hdr_.UpdatePack(*buf);
 
-    LOGI(LOG_TAG) << "Build version msg: ";
-    LogHex(LOG_TAG, buf->data(), buf->size());
+    LOGI(LOG_TAG) << "Build version msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
     return buf;
 }
 
@@ -294,8 +294,8 @@ std::shared_ptr<Buffer::Buf> VerackMsg::Build(Connection& conn)
     hdr_.Pack(*buf);
     hdr_.UpdatePack(*buf);
 
-    LOGD(LOG_TAG) << "Build verack msg: ";
-    LogHex(LOG_TAG, buf->data(), buf->size());
+    LOGD(LOG_TAG) << "Build verack msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
     return buf;
 }
 
@@ -318,8 +318,8 @@ std::shared_ptr<Buffer::Buf> PingMsg::Build(Connection& conn)
 
     hdr_.UpdatePack(*buf);
 
-    LOGD(LOG_TAG) << "Build ping msg: ";
-    LogHex(LOG_TAG, buf->data(), buf->size());
+    LOGD(LOG_TAG) << "Build ping msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
     return buf;
 }
 
@@ -355,8 +355,8 @@ std::shared_ptr<Buffer::Buf> PongMsg::Build(Connection& conn)
 
     hdr_.UpdatePack(*buf);
 
-    LOGD(LOG_TAG) << "Build pong msg: ";
-    LogHex(LOG_TAG, buf->data(), buf->size());
+    LOGD(LOG_TAG) << "Build pong msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
     return buf;
 }
 

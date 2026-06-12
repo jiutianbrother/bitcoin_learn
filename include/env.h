@@ -22,8 +22,11 @@ public:
     asio::io_context io_ctx_;
 
     // const uint16_t SERVICE_PORT = 8333;
-    const uint16_t SERVICE_PORT = 48333;
-    const int SOCKET_OBUF_SIZE = 1500;
+    constexpr static uint16_t SERVICE_PORT = 48333;
+    constexpr static int SOCKET_OBUF_SIZE = 1500;
+
+    constexpr static int32_t NET_THREAD_NUM = 8;
+    constexpr static int32_t NODE_CONN_NUM = 3;
 
     /* p2p message info */
     const std::string USER_AGENT = "/bitcoin-learn:0.1/";

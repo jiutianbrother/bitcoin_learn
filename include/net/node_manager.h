@@ -1,8 +1,13 @@
 #pragma once
 
+#include <algorithm>
+#include <boost/asio.hpp>
 #include <list>
+#include <set>
+#include <vector>
 
-#include "node.h"
+#include "net/connection.h"
+#include "utils/boost_alias.h"
 
 class NodeManager {
 public:
@@ -11,24 +16,47 @@ public:
         return sInstace_;
     }
 
-    // remove other constructors
-    NodeManager(const NodeManager&) = delete;
-    NodeManager& operator=(const NodeManager&) = delete;
-    NodeManager(NodeManager&&) = delete;
-    NodeManager& operator=(NodeManager&&) = delete;
-
-    void AddNode(std::shared_ptr<Node> node);
-    std::shared_ptr<Node> GetLocalNode() {
-        return local_;
-    }
-
-    void Loop();
+    void StartNode();
 
 private:
-    NodeManager() = default;
-    ~NodeManager() = default;
+    NodeManager();
+    ~NodeManager();
 
-private:
-    std::list<std::shared_ptr<Node>> remotes_;
-    std::shared_ptr<Node> local_;
+    void StartNetPoll();
+    void StartMainPoll();
+
+    void Bootstripping();
+    /* Find other node */
+    void StartDiscovery();
+    void OnDnsSeedResponse(const boost_ec& ec, tcp::resolver::results_type& results);
+    void OnFindNode(const address& addr); // run in mainCtx_
+
+    /* Connect remote node*/
+    void StartConnect(); // run in mainCtx_
+    void OnConnDisconnect(std::shared_ptr<Connection> conn, std::string reason); // run in mainCtx_
+
+    void RemoveConnection(Connection& conn) {
+        conns_.remove_if([&conn](std::shared_ptr<Connection> ptr) {
+            return *ptr == conn;
+        });
+    };
+
+    bool HasConnection(const address &addr) {
+        return std::find_if(conns_.begin(), conns_.end(),
+            [&addr](std::shared_ptr<Connection> conn) {
+                return *conn == addr;   
+            }) != conns_.end();
+    };
+
+    /* Maybe there are multi local address */
+    std::vector<address> localAddrs_;
+
+    /* Remote node address book */
+    std::set<address> addressBook_;
+    /* All connections with remote node */
+    std::list<std::shared_ptr<Connection>> conns_;
+
+    asio::io_context mainCtx_;
+    asio::io_context netConnCtx_;
+    std::unique_ptr<asio::thread_pool> threadPool_;
 };

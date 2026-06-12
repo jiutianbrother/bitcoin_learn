@@ -1,5 +1,4 @@
 #include "env.h"
-#include "net/node.h"
 #include "net/node_manager.h"
 #include "utils/log.h"
 
@@ -11,8 +10,6 @@ int main(int argc, char *argv[])
 
     Enviroment::GetInstance().Setup();
 
-    StartNode();
-
-    NodeManager::GetInstance().Loop();
+    NodeManager::GetInstance().StartNode();
     return 0;
 }

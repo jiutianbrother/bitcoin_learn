@@ -8,15 +8,17 @@
 
 #define LOG_TAG "Connection"
 
-Connection::Connection(const address& remote, DisconnectCallback callback)
-    : remote_(remote)
+Connection::Connection(const address& remote, asio::io_context& ctx,
+    DisconnectCallback callback)
+    : ctx_(ctx)
+    , remote_(remote)
     , disconnCb_(callback)
 {
-    auto& env = Enviroment::GetInstance();
-    socket_ = std::make_unique<tcp::socket>(env.io_ctx_);
+    auto strand = asio::make_strand(ctx_.get_executor());
+    socket_ = std::make_unique<tcp::socket>(strand);
 
-    pingTimeout_ = std::make_unique<asio::steady_timer>(env.io_ctx_);
-    pingInterval_ = std::make_unique<asio::steady_timer>(env.io_ctx_);
+    pingTimeout_ = std::make_unique<asio::steady_timer>(ctx_);
+    pingInterval_ = std::make_unique<asio::steady_timer>(ctx_);
 }
 
 Connection::~Connection()
@@ -38,6 +40,7 @@ void Connection::Connect()
         }
         self->OnConnectDone(error);
     });
+    LOGD(LOG_TAG) << "Start setup connection with: " << remote_;
 }
 
 void Connection::OnConnectDone(const boost_ec& error)
@@ -46,7 +49,7 @@ void Connection::OnConnectDone(const boost_ec& error)
         std::string msg = error.message();
         LOGE(LOG_TAG) << "Connection(" << GetConnectionInfo() << ") failed, ec: "
             << error.value() << ", msg: " << msg;
-        disconnCb_(*this, msg);
+        disconnCb_(shared_from_this(), msg);
         return;
     }
     LOGI(LOG_TAG) << "Connection(" << GetConnectionInfo() << ") success";
@@ -116,7 +119,7 @@ void Connection::OnSendDataDone(const boost_ec& error, std::size_t byteSize)
         std::string msg = error.message();
         LOGE(LOG_TAG) << "Send data on Connection(" << GetConnectionInfo() << ") failed, ec: "
             << error.value() << ", msg: " << msg;
-        disconnCb_(*this, msg);
+        disconnCb_(shared_from_this(), msg);
         return;
     }
     LOGD(LOG_TAG) << "Send data on Connection(" << GetConnectionInfo() << ") success, byteSize:" << byteSize;
@@ -153,7 +156,7 @@ void Connection::OnRecvData(const boost_ec& ec,
         std::string msg = ec.message();
         LOGE(LOG_TAG) << "Recv data on Connection(" << GetConnectionInfo() << ") failed, ec: " <<
             ec.value() << ", msg: " << msg;
-        disconnCb_(*this, msg);
+        disconnCb_(shared_from_this(), msg);
         return;
     }
 
@@ -295,7 +298,7 @@ void Connection::OnPingTimeout(const boost_ec& error)
         return;
     }
     LOGI(LOG_TAG) << "Ping timeout on Connection(" << GetConnectionInfo() << "), nonce: " << sendPingNonce_;
-    disconnCb_(*this, "PingTimeout");
+    disconnCb_(shared_from_this(), "PingTimeout");
 }
 
 void Connection::StartPingTimer()
