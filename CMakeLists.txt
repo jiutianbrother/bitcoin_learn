@@ -13,11 +13,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# add subdirectory
-# add_subdirectory(src)
-
 set(NET_SCRS src/net/node_manager.cpp
-             src/net/node.cpp
              src/net/connection.cpp
              src/net/message.cpp)
 set(UTILS_SCRS src/utils/sha256.cpp

@@ -10,9 +10,11 @@ struct Message;
 
 class Connection: public std::enable_shared_from_this<Connection> {
 public:
-    using DisconnectCallback = std::function<void(Connection& conn, std::string reason)>;
+    using DisconnectCallback = std::function<void(
+        std::shared_ptr<Connection> conn, std::string reason)>;
 
-    explicit Connection(const address& remote, DisconnectCallback callback);
+    explicit Connection(const address& remote,
+        asio::io_context& ctx, DisconnectCallback callback);
     ~Connection();
 
     void Connect();
@@ -35,6 +37,10 @@ public:
 
     uint64_t GetPongNonce() {
         return recvPingNonce_;
+    }
+
+    std::string GetConnectionInfo() {
+        return "local:" + local_.to_string() + ",remote:" + remote_.to_string();
     }
 
     bool operator==(const address& remote) {
@@ -69,13 +75,11 @@ private:
 
     uint64_t GenerateNonce();
 
-    std::string GetConnectionInfo() {
-        return "local:" + local_.to_string() + ",remote:" + remote_.to_string();
-    }
+    asio::io_context& ctx_;
 
     address local_;
-
     address remote_;
+
     std::unique_ptr<tcp::socket> socket_;
     Buffer ibuf_;
     Buffer obuf_;
