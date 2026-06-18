@@ -5,4 +5,4 @@
 
 #include "utils/boost_alias.h"
 
-void GetAllLocalAddress(std::vector<address> &result);
+void GetAllLocalAddress(std::vector<ip::address> &result);

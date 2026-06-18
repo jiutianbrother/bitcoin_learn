@@ -1,6 +1,5 @@
 #pragma once
 
-#include <boost/asio.hpp>
 #include <string>
 #include <vector>
 
@@ -26,7 +25,9 @@ public:
     constexpr static int SOCKET_OBUF_SIZE = 1500;
 
     constexpr static int32_t NET_THREAD_NUM = 8;
-    constexpr static int32_t NODE_CONN_NUM = 3;
+    constexpr static int32_t NODE_CONN_NUM = 1;
+
+    constexpr static int32_t ADDR_EXPIRE_TIME = 12 * 60; // 12h
 
     /* p2p message info */
     const std::string USER_AGENT = "/bitcoin-learn:0.1/";

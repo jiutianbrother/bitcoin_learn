@@ -1,13 +1,33 @@
 #pragma once
 
 #include <algorithm>
-#include <boost/asio.hpp>
 #include <memory>
 
+#include "net/address.h"
 #include "utils/boost_alias.h"
 #include "utils/buffer.h"
 
 class Connection;
+
+class CompactSize {
+public:
+    static CompactSize MakeCompactSize(const Buffer::Buf& buf, size_t& offset);
+
+    CompactSize() = default;
+    CompactSize(uint64_t size) : value_(size) {};
+    CompactSize& operator=(uint64_t size) {
+        value_ = size;
+        return *this;
+    };
+
+    std::vector<uint8_t> Bytes();
+    uint64_t Value() const {
+        return value_;
+    }
+
+private:
+    uint64_t value_ = 0;
+};
 
 enum class Service: uint64_t {
     UNNAMED = 0,
@@ -24,6 +44,10 @@ enum class MessageType: uint32_t {
     VERACK,
     PING,
     PONG,
+    GETADDR,
+    ADDR,
+    ADDRV2,
+    SENDADDRV2,
 };
 
 struct Header {
@@ -58,7 +82,7 @@ public:
         : hdr_(name) { }
     virtual ~Message() = default;
 
-    static std::shared_ptr<Message> ParseMessage(Buffer& buffer);
+    static std::shared_ptr<Message> ParseMessage(Buffer& buffer, bool& shouldContinue);
 
     MessageType Type() const {
         return type_;
@@ -71,6 +95,8 @@ protected:
     virtual void Rebuild(const Buffer::Buf& buf);
     virtual void UnPack(const Buffer::Buf& buf) {}
     virtual bool Validate();
+
+    void FillIPv6Bytes(const ip::address& addr, uint8_t* bytes);
 
     Header hdr_;
     std::vector<uint8_t> checksum_; // double sha256 of payload
@@ -95,7 +121,7 @@ struct VersionMsg: public Message {
     uint8_t addrTransIP_[16];
     uint16_t addrTransPort_;
     uint64_t nonce_ = 0;
-    uint8_t userAgentBytes_;
+    CompactSize userAgentBytes_;
     std::string userAgent_;
     int32_t startHeight_ = 1;
     uint8_t relay_ = 0;
@@ -106,10 +132,6 @@ protected:
     void Pack(Buffer::Buf& buf) override;
     void UnPack(const Buffer::Buf& buf) override;
     bool Validate() override;
-
-private:
-    int64_t GetTimestamp();
-    void FillIPv6Bytes(const address& addr, uint8_t* bytes);
 };
 
 struct VerackMsg: public Message {
@@ -151,4 +173,54 @@ struct PongMsg: public Message {
 protected:
     void Pack(Buffer::Buf& buf) override;
     void UnPack(const Buffer::Buf& buf) override;
+};
+
+struct GetAddrMsg: public Message {
+    inline static std::string NAME = "getaddr";
+
+    GetAddrMsg();
+    ~GetAddrMsg() = default;
+
+    std::shared_ptr<Buffer::Buf> Build(Connection& conn) override;
+};
+
+struct AddrMsg: public Message {
+    inline static std::string NAME = "addr";
+    static constexpr int SIZE = 150; // forecast size, about 30 addresses
+
+    AddrMsg();
+    ~AddrMsg() = default;
+
+    std::shared_ptr<Buffer::Buf> Build(Connection& conn) override;
+
+    std::vector<Address> addr_;
+
+protected:
+    void Pack(Buffer::Buf& buf) override;
+    void UnPack(const Buffer::Buf& buf) override;
+};
+
+struct AddrV2Msg: public Message {
+    inline static std::string NAME = "addrv2";
+    static constexpr int SIZE = 150; // forecast size, about 30 addresses
+
+    AddrV2Msg();
+    ~AddrV2Msg() = default;
+
+    std::shared_ptr<Buffer::Buf> Build(Connection& conn) override;
+
+    std::vector<Address> addr_;
+
+protected:
+    void Pack(Buffer::Buf& buf) override;
+    void UnPack(const Buffer::Buf& buf) override;
+};
+
+struct SendAddrV2Msg: public Message {
+    inline static std::string NAME = "sendaddrv2";
+
+    SendAddrV2Msg();
+    ~SendAddrV2Msg() = default;
+
+    std::shared_ptr<Buffer::Buf> Build(Connection& conn) override;
 };

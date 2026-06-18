@@ -1,19 +1,75 @@
 #include "net/message.h"
 
 #include <boost/endian/conversion.hpp>
-#include <chrono>
 #include <iomanip>
 #include <sstream>
 
 #include "env.h"
 #include "net/connection.h"
+#include "net/node_manager.h"
 #include "utils/log.h"
 #include "utils/sha256.h"
+#include "utils/time.h"
 
 #define LOG_TAG "Message"
 
+/*----------------------CompactSize--------------------------*/
+CompactSize CompactSize::MakeCompactSize(const Buffer::Buf& buf, size_t& offset)
+{
+    uint8_t byte;
+    offset += ReadBuf(buf, offset, &byte, sizeof(byte));
+    if (byte < 0xFD) {
+        return CompactSize(byte);
+    }
+    switch (byte) {
+        case 0xFD:
+            uint16_t shortVal;
+            offset += ReadBuf(buf, offset, &shortVal, sizeof(shortVal));
+            boost::endian::little_to_native_inplace(shortVal);
+            return CompactSize(shortVal);
+        case 0xFE:
+            uint32_t intVal;
+            offset += ReadBuf(buf, offset, &intVal, sizeof(intVal));
+            boost::endian::little_to_native_inplace(intVal);
+            return CompactSize(intVal);
+        case 0xFF:
+            uint64_t longVal;
+            offset += ReadBuf(buf, offset, &longVal, sizeof(longVal));
+            boost::endian::little_to_native_inplace(longVal);
+            return CompactSize(longVal);
+        default:
+            LOGE(LOG_TAG) << "CompactSize invalid first byte: " << byte;
+            return CompactSize(0);
+    }
+}
+
+std::vector<uint8_t> CompactSize::Bytes()
+{
+    std::vector<uint8_t> bytes;
+
+    bytes.reserve(9); // max bytes
+    if (value_ < 0xFD) {
+        bytes.push_back(static_cast<uint8_t>(value_));
+    } else if (value_ <= 0xFFFF) {
+        bytes.push_back(0xFD);
+        uint16_t shortVal = static_cast<uint16_t>(value_);
+        boost::endian::native_to_little_inplace(shortVal);
+        WriteBuf(bytes, &shortVal, sizeof(shortVal));
+    } else if (value_ <= 0xFFFFFFFF) {
+        bytes.push_back(0xFE);
+        uint32_t intVal = static_cast<uint32_t>(value_);
+        boost::endian::native_to_little_inplace(intVal);
+        WriteBuf(bytes, &intVal, sizeof(intVal));
+    } else {
+        bytes.push_back(0xFF);
+        uint64_t val = boost::endian::native_to_little(value_);
+        WriteBuf(bytes, &val, sizeof(val));
+    }
+    return bytes;
+}
+
 /*----------------------Message--------------------------*/
-std::shared_ptr<Message> Message::ParseMessage(Buffer& buffer)
+std::shared_ptr<Message> Message::ParseMessage(Buffer& buffer, bool& shouldContinue)
 {
     using MessageCreateFunc = std::function<std::shared_ptr<Message>()>;
     static std::map<std::string, MessageCreateFunc> createMap = {
@@ -21,14 +77,20 @@ std::shared_ptr<Message> Message::ParseMessage(Buffer& buffer)
         { VerackMsg::NAME, []() { return std::make_shared<VerackMsg>(); } },
         { PingMsg::NAME, []() { return std::make_shared<PingMsg>(); } },
         { PongMsg::NAME, []() { return std::make_shared<PongMsg>(); } },
+        { GetAddrMsg::NAME, []() { return std::make_shared<GetAddrMsg>(); } },
+        { AddrMsg::NAME, []() { return std::make_shared<AddrMsg>(); } },
+        { AddrV2Msg::NAME, []() { return std::make_shared<AddrV2Msg>(); } },
+        { SendAddrV2Msg::NAME, []() { return std::make_shared<SendAddrV2Msg>(); } },
     };
 
     if (!buffer.Avaiable(Header::SIZE)) {
+        shouldContinue = false;
         return nullptr;
     }
     auto payloadSize = Header::ParsePayloadSize(buffer);
     auto msgSize = Header::SIZE + payloadSize;
     if (!buffer.Avaiable(msgSize)) {
+        shouldContinue = false;
         return nullptr;
     }
 
@@ -36,6 +98,7 @@ std::shared_ptr<Message> Message::ParseMessage(Buffer& buffer)
     if (createMap.find(cmd) == createMap.end()) {
         LOGE(LOG_TAG) << "Unsupported command: " << cmd << ", payloadSize: " << payloadSize;
         buffer.Consume(msgSize);
+        shouldContinue = true;
         return nullptr;
     }
     Buffer::Buf msgContent(msgSize);
@@ -44,6 +107,7 @@ std::shared_ptr<Message> Message::ParseMessage(Buffer& buffer)
 
     auto msg = createMap[cmd]();
     msg->Rebuild(msgContent);
+    shouldContinue = true;
     return msg->Validate() ? msg : nullptr;
 }
 
@@ -64,6 +128,19 @@ bool Message::Validate()
 {
     uint32_t prefix = *reinterpret_cast<uint32_t *>(checksum_.data());
     return prefix == hdr_.checksum_;
+}
+
+void Message::FillIPv6Bytes(const ip::address& addr, uint8_t* bytes) {
+    ip::address_v6 v6Addr;
+    
+    if (addr.is_v4()) {
+        v6Addr = ip::make_address_v6(ip::v4_mapped, addr.to_v4());
+    } else {
+        v6Addr = addr.to_v6();
+    }
+    
+    auto bytes_vec = v6Addr.to_bytes();
+    std::copy(bytes_vec.begin(), bytes_vec.end(), bytes);
 }
 
 /*----------------------Header--------------------------*/
@@ -142,8 +219,8 @@ std::shared_ptr<Buffer::Buf> VersionMsg::Build(Connection& conn)
 
     hdr_.Pack(*buf);
 
-    timestamp_ = GetTimestamp();
-    FillIPv6Bytes(conn.GetRemoteAddress(), addrRecvIP_);
+    timestamp_ = Now();
+    FillIPv6Bytes(conn.GetRemoteAddress().ToAsioAddress(), addrRecvIP_);
     FillIPv6Bytes(conn.GetLocalAddress(), addrTransIP_);
     addrRecvPort_ = Enviroment::GetInstance().SERVICE_PORT;
     addrTransPort_ = addrRecvPort_;
@@ -187,10 +264,10 @@ void VersionMsg::Pack(Buffer::Buf& buf)
     boost::endian::native_to_little_inplace(nonce_);
     WriteBuf(buf, &nonce_, sizeof(nonce_));
 
-    boost::endian::native_to_little_inplace(userAgentBytes_);
-    WriteBuf(buf, &userAgentBytes_, sizeof(userAgentBytes_));
-    if (userAgentBytes_ > 0) {
-        WriteBuf(buf, userAgent_.c_str(), userAgentBytes_);
+    auto userAgentBytes = userAgentBytes_.Bytes();
+    WriteBuf(buf, userAgentBytes.data(), userAgentBytes.size());
+    if (userAgentBytes_.Value() > 0) {
+        WriteBuf(buf, userAgent_.c_str(), userAgentBytes_.Value());
     }
 
     boost::endian::native_to_little_inplace(startHeight_);
@@ -233,11 +310,11 @@ void VersionMsg::UnPack(const Buffer::Buf& buf)
     offset += ReadBuf(buf, offset, &nonce_, sizeof(nonce_));
     boost::endian::little_to_native_inplace(nonce_);
 
-    offset += ReadBuf(buf, offset, &userAgentBytes_, sizeof(userAgentBytes_));
-    boost::endian::little_to_native_inplace(userAgentBytes_);
-    if (userAgentBytes_ > 0) {
-        userAgent_.resize(userAgentBytes_);
-        offset += ReadBuf(buf, offset, userAgent_.data(), userAgentBytes_);
+    userAgentBytes_ = CompactSize::MakeCompactSize(buf, offset);
+    uint64_t value = userAgentBytes_.Value();
+    if (value > 0 && value <= 0xFF) {
+        userAgent_.resize(userAgentBytes_.Value());
+        offset += ReadBuf(buf, offset, userAgent_.data(), userAgentBytes_.Value());
     }
 
     offset += ReadBuf(buf, offset, &startHeight_, sizeof(startHeight_));
@@ -251,32 +328,12 @@ void VersionMsg::UnPack(const Buffer::Buf& buf)
 bool VersionMsg::Validate()
 {
     auto& env = Enviroment::GetInstance();
-    int64_t now = GetTimestamp();
+    int64_t now = Now();
     if (std::abs(now - timestamp_) > Enviroment::MAX_TIMESTAMP_DIFF) {
         LOGE(LOG_TAG) << "Too diferent timestamp, now: " << now << ", recv: " << timestamp_;
         return false; 
     }
     return Message::Validate();
-}
-
-int64_t VersionMsg::GetTimestamp()
-{
-    auto now = std::chrono::system_clock::now();
-    auto duration = now.time_since_epoch();
-    return std::chrono::duration_cast<std::chrono::seconds>(duration).count();
-}
-
-void VersionMsg::FillIPv6Bytes(const address& addr, uint8_t* bytes) {
-    address_v6 v6Addr;
-    
-    if (addr.is_v4()) {
-        v6Addr = ip::make_address_v6(ip::v4_mapped, addr.to_v4());
-    } else {
-        v6Addr = addr.to_v6();
-    }
-    
-    auto bytes_vec = v6Addr.to_bytes();
-    std::copy(bytes_vec.begin(), bytes_vec.end(), bytes);
 }
 
 /*----------------------VerAckMsg--------------------------*/
@@ -371,4 +428,159 @@ void PongMsg::UnPack(const Buffer::Buf& buf)
     size_t offset = Header::SIZE;
     offset += ReadBuf(buf, offset, &nonce_, sizeof(nonce_));
     boost::endian::little_to_native_inplace(nonce_);
+}
+
+/*----------------------GetAddrMsg--------------------------*/
+GetAddrMsg::GetAddrMsg()
+    : Message(GetAddrMsg::NAME)
+{
+    type_ = MessageType::GETADDR;
+}
+
+std::shared_ptr<Buffer::Buf> GetAddrMsg::Build(Connection& conn)
+{
+    std::shared_ptr<Buffer::Buf> buf = std::make_shared<Buffer::Buf>();
+    buf->reserve(Header::SIZE);
+
+    hdr_.Pack(*buf);
+    hdr_.UpdatePack(*buf);
+
+    LOGD(LOG_TAG) << "Build getaddr msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
+    return buf;
+}
+
+/*----------------------AddrMsg--------------------------*/
+AddrMsg::AddrMsg()
+    : Message(AddrMsg::NAME)
+{
+    type_ = MessageType::ADDR;
+}
+
+std::shared_ptr<Buffer::Buf> AddrMsg::Build(Connection& conn)
+{
+    std::shared_ptr<Buffer::Buf> buf = std::make_shared<Buffer::Buf>();
+    buf->reserve(Header::SIZE + AddrMsg::SIZE);
+
+    hdr_.Pack(*buf);
+
+    addr_ = NodeManager::GetInstance().GetAvailableAddr();
+    Pack(*buf);
+
+    hdr_.UpdatePack(*buf);
+
+    LOGD(LOG_TAG) << "Build addr msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
+    return buf;
+}
+
+void AddrMsg::Pack(Buffer::Buf& buf)
+{
+    CompactSize count(addr_.size());
+    auto bytes = count.Bytes();
+    WriteBuf(buf, bytes.data(), bytes.size());
+
+    for (const auto& addr : addr_) {
+        auto time = boost::endian::native_to_little(addr.time_);
+        WriteBuf(buf, &time, sizeof(time));
+
+        auto services = boost::endian::native_to_little(addr.services_);
+        WriteBuf(buf, &services, sizeof(services));
+
+        uint8_t ip[16];
+        FillIPv6Bytes(addr.ToAsioAddress(), ip);
+        WriteBuf(buf, ip, sizeof(ip));
+
+        WriteBuf(buf, &addr.port_, sizeof(addr.port_));
+    }
+}
+
+void AddrMsg::UnPack(const Buffer::Buf& buf)
+{
+    size_t offset = Header::SIZE;
+
+    CompactSize count = CompactSize::MakeCompactSize(buf, offset);
+    for (int i = 0; i < count.Value(); ++i) {
+        addr_.push_back(Address::MakeAddress(buf, offset));
+    }
+}
+
+/*----------------------AddrV2Msg--------------------------*/
+AddrV2Msg::AddrV2Msg()
+    : Message(AddrV2Msg::NAME)
+{
+    type_ = MessageType::ADDRV2;
+}
+
+std::shared_ptr<Buffer::Buf> AddrV2Msg::Build(Connection& conn)
+{
+    std::shared_ptr<Buffer::Buf> buf = std::make_shared<Buffer::Buf>();
+    buf->reserve(Header::SIZE + AddrV2Msg::SIZE);
+
+    hdr_.Pack(*buf);
+
+    addr_ = NodeManager::GetInstance().GetAvailableAddr();
+    Pack(*buf);
+
+    hdr_.UpdatePack(*buf);
+
+    LOGD(LOG_TAG) << "Build addrv2 msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
+    return buf;
+}
+
+void AddrV2Msg::Pack(Buffer::Buf& buf)
+{
+    CompactSize count(addr_.size());
+    auto ipCountBytes = count.Bytes();
+    WriteBuf(buf, ipCountBytes.data(), ipCountBytes.size());
+
+    for (const auto& addr : addr_) {
+        auto time = boost::endian::native_to_little(addr.time_);
+        WriteBuf(buf, &time, sizeof(time));
+
+        CompactSize service(addr.services_);
+        auto serviceBytes = service.Bytes();
+        WriteBuf(buf, serviceBytes.data(), serviceBytes.size());
+
+        auto networkId = static_cast<uint8_t>(addr.networkId_);
+        WriteBuf(buf, &networkId, sizeof(networkId));
+
+        auto ipBytes = CompactSize(addr.address_.size()).Bytes();
+        WriteBuf(buf, ipBytes.data(), ipBytes.size());
+
+        WriteBuf(buf, addr.address_.data(), addr.address_.size());
+
+        WriteBuf(buf, &addr.port_, sizeof(addr.port_));
+    }
+}
+
+void AddrV2Msg::UnPack(const Buffer::Buf& buf)
+{
+    size_t offset = Header::SIZE;
+
+    CompactSize count = CompactSize::MakeCompactSize(buf, offset);
+    for (int i = 0; i < count.Value(); ++i) {
+        addr_.push_back(Address::MakeAddress(buf, offset));
+    }
+}
+
+/*----------------------SendAddrV2Msg--------------------------*/
+SendAddrV2Msg::SendAddrV2Msg()
+    : Message(SendAddrV2Msg::NAME)
+{
+    type_ = MessageType::SENDADDRV2;
+}
+
+std::shared_ptr<Buffer::Buf> SendAddrV2Msg::Build(Connection& conn)
+{
+    std::shared_ptr<Buffer::Buf> buf = std::make_shared<Buffer::Buf>();
+    buf->reserve(Header::SIZE);
+
+    hdr_.Pack(*buf);
+    hdr_.UpdatePack(*buf);
+
+    LOGD(LOG_TAG) << "Build sendaddrv2 msg";
+    // LogHex(LOG_TAG, buf->data(), buf->size());
+    return buf;
 }

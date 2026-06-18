@@ -13,12 +13,14 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(NET_SCRS src/net/node_manager.cpp
+set(NET_SCRS src/net/address.cpp
+             src/net/node_manager.cpp
              src/net/connection.cpp
              src/net/message.cpp)
 set(UTILS_SCRS src/utils/sha256.cpp
                src/utils/buffer.cpp
-               src/utils/log.cpp)
+               src/utils/log.cpp
+               src/utils/time.cpp)
 set(ADAPTER_SCRS src/adapter/net_adapter.cpp)
 
 set(BITCOIN bitcoin)
