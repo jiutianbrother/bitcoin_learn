@@ -12,25 +12,25 @@ void Buffer::AddBuf(std::shared_ptr<Buf> buf)
     buffers_.push_back(buf);
     count_ += buf->size();
 
-    // LOGD(LOG_TAG) << "AddBuf count: " << count_;
+    // LOGD(LOG_TAG) << "AddBuf bytes: " << buf->size() << ", count: " << count_;
 }
 
 void Buffer::Consume(size_t byteSize)
 {
-    while (byteSize > 0) {
+    size_t remain = byteSize;
+    while (remain > 0) {
         if (buffers_.empty()) {
             return;
         }
         auto buf = buffers_.front();
-        size_t removeSize = std::min(buf->size(), byteSize);
-        if (buf->size() <= byteSize) {
+        size_t removeSize = std::min(buf->size(), remain);
+        if (buf->size() <= remain) {
             buffers_.pop_front();
         } else {
-            buf->erase(buf->begin(), buf->begin() + byteSize);
+            buf->erase(buf->begin(), buf->begin() + remain);
         }
-        byteSize -= removeSize;
+        remain -= removeSize;
         count_ -= removeSize;
-
-        // LOGD(LOG_TAG) << "Consume count: " << count_;
     }
+    // LOGD(LOG_TAG) << "Consume bytes: " << byteSize << ", count: " << count_;
 }

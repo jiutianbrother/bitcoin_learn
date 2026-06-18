@@ -1,8 +1,11 @@
 #include "net/node_manager.h"
 
+#include <boost/endian/conversion.hpp>
+
 #include "adapter/net_adapter.h"
 #include "env.h"
 #include "utils/log.h"
+#include "utils/random.h"
 
 #define LOG_TAG "NodeManager"
 
@@ -18,8 +21,6 @@ NodeManager::~NodeManager()
         threadPool_->stop();
         threadPool_->join();
     }
-
-    mainCtx_.stop();
 }
 
 void NodeManager::StartNode() {
@@ -38,6 +39,32 @@ void NodeManager::StartNode() {
 
     /* 4. main thread loop */
     StartMainPoll();
+}
+
+std::vector<Address> NodeManager::GetAvailableAddr()
+{
+    std::vector<Address> addrs;
+
+    std::lock_guard lock(addrBookMutex_);
+    for (auto& it : addressBook_) {
+        if (!it.Avaiable()) {
+            continue;
+        }
+        addrs.push_back(it);
+    }
+    return addrs;
+}
+
+void NodeManager::OnFindNode(const Address& addr)
+{
+    LOGD(LOG_TAG) << "OnFindNode: " << addr.ToAsioAddress();
+    {
+        std::lock_guard lock(addrBookMutex_);
+        addressBook_.emplace(addr);
+    }
+    if (conns_.size() < Enviroment::NODE_CONN_NUM) {
+        StartConnect();
+    }
 }
 
 void NodeManager::Bootstripping() {
@@ -74,38 +101,37 @@ void NodeManager::OnDnsSeedResponse(const boost_ec& ec,
 
     for (const auto& ep : results) {
         auto address = ep.endpoint().address();
-        LOGI(LOG_TAG) << "find node, IP: " << address.to_string()
-            << ", port: " << ep.endpoint().port();
-        asio::post(mainCtx_, [this, address]() {
-            this->OnFindNode(address);
-        });
-    }
-}
-
-void NodeManager::OnFindNode(const address& addr)
-{
-    addressBook_.emplace(addr);
-    if (conns_.size() < Enviroment::NODE_CONN_NUM) {
-        StartConnect();
+        auto port = ep.endpoint().port();
+        LOGI(LOG_TAG) << "find node, IP: " << address.to_string() << ", port: " << port;
+        Address addr(address, boost::endian::native_to_big(port));
+        this->OnFindNode(addr);
     }
 }
 
 void NodeManager::StartConnect()
 {
-    for (auto it = addressBook_.begin(); it != addressBook_.end(); ++it) {
+    std::lock_guard lock(addrBookMutex_);
+    while (true) {
+        int index = Random::GetInstance().GetUniformRandom(
+            0, static_cast<int>(addressBook_.size() - 1));
+        // LOGD(LOG_TAG) << "AddressBook random index: " << index << ", size: " << addressBook_.size();
+        auto it = addressBook_.begin();
+        for (int i = 0; i < index; ++i, ++it);
         if (HasConnection(*it)) {
             continue;
         }
         // setup connecton
         auto conn = std::make_shared<Connection>(*it, netConnCtx_,
             [this](std::shared_ptr<Connection> conn, std::string reason) {
-            asio::post(this->mainCtx_, [this, conn, reason]() {
                 this->OnConnDisconnect(conn, reason);
-            });
         });
         conn->Connect();
-        conns_.push_back(conn);
-        
+
+        {
+            std::lock_guard connLock(connMutex_);
+            conns_.push_back(conn);
+        }
+
         if (conns_.size() >= Enviroment::NODE_CONN_NUM) {
             break;
         }
@@ -136,7 +162,7 @@ void NodeManager::StartNetPoll()
 
 void NodeManager::StartMainPoll()
 {
-    auto work = asio::require(mainCtx_.get_executor(),
+    auto work = asio::require(netConnCtx_.get_executor(),
         asio::execution::outstanding_work.tracked);
-    mainCtx_.run();
+    netConnCtx_.run();
 }

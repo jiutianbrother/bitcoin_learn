@@ -1,8 +1,10 @@
-#pragma
+#pragma once
 
 #include <boost/asio.hpp>
+#include <map>
 #include <memory>
 
+#include "net/address.h"
 #include "utils/boost_alias.h"
 #include "utils/buffer.h"
 
@@ -13,17 +15,17 @@ public:
     using DisconnectCallback = std::function<void(
         std::shared_ptr<Connection> conn, std::string reason)>;
 
-    explicit Connection(const address& remote,
+    explicit Connection(const Address& remote,
         asio::io_context& ctx, DisconnectCallback callback);
     ~Connection();
 
     void Connect();
 
-    address GetRemoteAddress() {
+    Address GetRemoteAddress() {
         return remote_;
     }
 
-    address GetLocalAddress() {
+    ip::address GetLocalAddress() {
         return local_;
     }
 
@@ -40,10 +42,11 @@ public:
     }
 
     std::string GetConnectionInfo() {
-        return "local:" + local_.to_string() + ",remote:" + remote_.to_string();
+        return "local:" + local_.to_string() + ",remote:" +
+            remote_.ToAsioAddress().to_string();
     }
 
-    bool operator==(const address& remote) {
+    bool operator==(const Address& remote) {
         return remote_ == remote;
     }
 
@@ -67,18 +70,30 @@ private:
     void OnPingTimeout(const boost_ec& error);
     void StartPingTimer();
 
+    void EnableAddrV2();
+    void GetNodeAddr();
+    void ReplyGetAddrMsg(Message& msg);
+
     /* Recv Message Event */
+    void InitMessageProcMap();
     void OnRecvVersionMsg(std::shared_ptr<Message>& msg);
     void OnRecvVerackMsg(std::shared_ptr<Message>& msg);
     void OnRecvPingMsg(std::shared_ptr<Message>& msg);
     void OnRecvPongMsg(std::shared_ptr<Message>& msg);
+    void OnRecvGetAddrMsg(std::shared_ptr<Message>& msg);
+    
+    void OnRecvAddrMsg(std::shared_ptr<Message>& msg);
+    void OnRecvSendAddrV2Msg(std::shared_ptr<Message>& msg);
 
     uint64_t GenerateNonce();
 
+    using MessageProcFunc = std::function<void(std::shared_ptr<Message>& msg)>;
+    std::map<uint32_t, MessageProcFunc> msgProcMap_;
+
     asio::io_context& ctx_;
 
-    address local_;
-    address remote_;
+    ip::address local_;
+    Address remote_;
 
     std::unique_ptr<tcp::socket> socket_;
     Buffer ibuf_;
@@ -94,6 +109,8 @@ private:
     uint64_t recvPingNonce_; // recv ping msg nonce
     std::unique_ptr<asio::steady_timer> pingTimeout_;
     std::unique_ptr<asio::steady_timer> pingInterval_;
+
+    bool enableAddrV2_ = false;
 
     DisconnectCallback disconnCb_;
 };
